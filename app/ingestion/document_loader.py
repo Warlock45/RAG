@@ -1,4 +1,5 @@
 import os
+import uuid
 from pathlib import Path
 from typing import Dict, List
 import pdfplumber
@@ -222,7 +223,9 @@ class PDFContentExtractor:
             chunks = chunk_text(page_text, chunk_size, overlap)
 
             for chunk_num, chunk in enumerate(chunks, 1):
+                id=f"doc_{uuid.uuid4().hex}"
                 documents.append({
+                    'id':id,
                     'content': chunk,
                     'metadata': {
                         'source': self.pdf_path,
@@ -275,7 +278,9 @@ class TextProcessor:
         documents = []
 
         for i, chunk in enumerate(chunks):
+            id=f"doc_{uuid.uuid4().hex}"
             documents.append({
+                'id':id,
                 'content': chunk,
                 'metadata': {
                     'source': file_path,
@@ -321,7 +326,9 @@ class TextProcessor:
             )
 
             for chunk_num, chunk in enumerate(chunks, start=1):
+                id=f"doc_{uuid.uuid4().hex}"
                 documents.append({
+                    'id':id,
                     'content': chunk,
                     'metadata': {
                         'source': source_name,

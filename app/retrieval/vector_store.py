@@ -63,14 +63,28 @@ class VectorStore:
 
         valid_documents = []
         valid_embeddings = []
-
+        seen_ids=set()
         # Validate and clean documents.
         for doc, embedding in zip(documents, embeddings):
 
-            content = doc.get("content", "")
-
-            if not content:
+            if not isinstance(doc, dict):
                 continue
+
+            content = doc.get("content", "")
+            doc_id=doc.get("id", "")
+
+            
+            if not  isinstance(doc_id,str) or not doc_id.strip()  :
+                continue
+
+            if not isinstance(content, str) or not content.strip():
+                continue
+
+            
+
+            if doc_id in seen_ids:
+                continue
+            seen_ids.add(doc_id)
 
             content = content.strip()
 
@@ -80,6 +94,7 @@ class VectorStore:
             content = " ".join(content.split())
 
             valid_documents.append({
+                "id":doc_id,
                 "content": content,
                 "metadata": doc.get("metadata", {})
             })
@@ -100,13 +115,11 @@ class VectorStore:
         metadatas = [
             doc["metadata"] for doc in valid_documents
         ]
-
-        # Generate unique IDs for every document chunk.
-        ids = [
-            f"doc_{uuid.uuid4().hex}"
-            for _ in valid_documents
+        ids=[
+            doc["id"] for doc in valid_documents
         ]
 
+        # Generate unique IDs for every document chunk.
         try:
             self.collection.add(
                 ids=ids,
@@ -149,7 +162,8 @@ class VectorStore:
 
             retrieved_documents = []
 
-            for doc, metadata, distance in zip(
+            for id,doc, metadata, distance in zip(
+                results["ids"][0],
                 results["documents"][0],
                 results["metadatas"][0],
                 results["distances"][0]
@@ -157,6 +171,7 @@ class VectorStore:
                 similarity = 1 - distance
 
                 retrieved_documents.append({
+                    "id":id,
                     "content": doc,
                     "metadata": metadata,
                     "relevance": similarity
@@ -175,3 +190,10 @@ class VectorStore:
             return 0
 
         return self.collection.count()
+
+    def close(self):
+        if self.client is not None:
+            print("Closing ChromaDB client...")
+            self.client.close()
+            self.client = None
+            self.collection = None
