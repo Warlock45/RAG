@@ -53,8 +53,11 @@ class IngestionService:
             # 4. Extract and chunk document
             documents = self._process_document(file_path)
 
+
             if not documents:
                 raise ValueError("No document content extracted from file.")
+
+            documents = self._assign_chunk_ids(documents, file_hash)
 
             # 5. Generate embeddings
             embeddings = self._generate_embeddings(documents)
@@ -77,7 +80,7 @@ class IngestionService:
         except Exception:
             # 8. Mark failed ingestion
             self.document_registry.update_status(file_hash, "failed")
-            raise      
+            raise
 
     def _process_document(self, file_path):
         file_path=Path(file_path)
@@ -86,7 +89,7 @@ class IngestionService:
         if extension==".pdf":
             extractor = PDFContentExtractor(str(file_path))
             documents = extractor.create_documents()
-            
+
         elif extension == ".txt":
             processor = TextProcessor()
             documents = processor.process_text_file(str(file_path))
@@ -96,10 +99,19 @@ class IngestionService:
         return documents
 
     def _generate_embeddings(self, documents):
-        
+
         texts=[doc["content"] for doc in documents]
         return self.embedder.generate_embeddings(texts)
 
     def _store_documents(self, documents, embeddings):
         # Store chunks and embeddings in ChromaDB
         return self.vector_store.add_documents(documents,embeddings)
+
+    def _assign_chunk_ids(self, documents, file_hash):
+        if not isinstance(file_hash, str) or not file_hash.strip():
+            raise ValueError("Invalid file hash")
+
+        for index, document in enumerate(documents):
+            document["id"] = f"{file_hash}_chunk_{index}"
+
+        return documents
