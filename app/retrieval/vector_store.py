@@ -121,7 +121,7 @@ class VectorStore:
 
         # Generate unique IDs for every document chunk.
         try:
-            self.collection.add(
+            self.collection.upsert(
                 ids=ids,
                 embeddings=valid_embeddings,
                 documents=texts,
@@ -129,18 +129,13 @@ class VectorStore:
             )
 
             return {
-                "added_count": len(valid_documents),
+                "upserted_count": len(valid_documents),
                 "total_documents": self.collection.count()
             }
 
         except Exception as e:
-            print(f"Error adding documents: {e}")
-
-            return {
-                "added_count": 0,
-                "total_documents": self.collection.count(),
-                "error": str(e)
-            }
+            print(f"Error upserting documents: {e}")
+            raise
 
     def search(self, query_embedding, n_results=5):
         """Find the most similar documents for a query embedding."""

@@ -1,5 +1,6 @@
 
-import uuid
+import tempfile
+from pathlib import Path
 
 from app.embeddings.embedder import Embedder
 from app.retrieval.vector_store import VectorStore
@@ -8,223 +9,399 @@ from app.retrieval.reranker import Reranker
 from app.retrieval.mmr import MMR
 
 
-def test_retrieval_pipeline():
+def expect_exception(exception, function, *args, **kwargs):
+    """Verify that a function raises the expected exception."""
+    try:
+        function(*args, **kwargs)
+    except exception:
+        return
+    except Exception as e:
+        raise AssertionError(
+            f"Expected {exception.__name__}, got {type(e).__name__}: {e}"
+        )
+    raise AssertionError(f"Expected {exception.__name__}, but no exception was raised.")
 
-    print("\n========== RETRIEVAL PIPELINE TEST ==========")
 
-    # --------------------------------
-    # 1. Initialize components
-    # --------------------------------
+def create_documents():
+    """Create a deterministic test dataset."""
 
-    embedder = Embedder()
-    embedder.load_model()
-
-    vector_store = VectorStore()
-    vector_store.initialize()
-
-    hybrid_search = HybridSearch(
-        vector_store=vector_store,
-        embedder=embedder,
-        top_k=3,
-        dense_k=5,
-        sparse_k=5
-    )
-
-    reranker = Reranker(
-        model_name="cross-encoder/ms-marco-MiniLM-L-6-v2",
-        top_k=3
-    )
-    mmr = MMR(
-        embedder=embedder,
-        lambda_param=0.7,
-        top_k=3
-    )
-    # --------------------------------
-    # 2. Prepare sample documents
-    # --------------------------------
-
-    documents = [
+    return [
         {
-            "id": f"test_{uuid.uuid4().hex}",
-            "content": "Machine learning is a subset of artificial intelligence that enables computers to learn from data.",
-            "metadata": {"source": "ml_notes.pdf"}
+            "id": "doc_001",
+            "content": "Machine learning enables computers to learn patterns from data.",
+            "metadata": {"source": "ml_notes.txt"}
         },
         {
-            "id": f"test_{uuid.uuid4().hex}",
-            "content": "Supervised learning uses labeled training data to train machine learning models.",
-            "metadata": {"source": "ml_notes.pdf"}
+            "id": "doc_002",
+            "content": "Supervised learning trains models using labeled training datasets.",
+            "metadata": {"source": "ml_notes.txt"}
         },
         {
-            "id": f"test_{uuid.uuid4().hex}",
-            "content": "Deep learning uses neural networks with multiple hidden layers to learn complex patterns.",
-            "metadata": {"source": "dl_notes.pdf"}
+            "id": "doc_003",
+            "content": "Unsupervised learning discovers hidden patterns in unlabeled data.",
+            "metadata": {"source": "ml_notes.txt"}
         },
         {
-            "id": f"test_{uuid.uuid4().hex}",
-            "content": "Python is a programming language commonly used for software development and automation.",
-            "metadata": {"source": "python_notes.pdf"}
+            "id": "doc_004",
+            "content": "Deep learning uses neural networks with multiple hidden layers.",
+            "metadata": {"source": "dl_notes.txt"}
         },
         {
-            "id": f"test_{uuid.uuid4().hex}",
-            "content": "Natural language processing enables computers to understand and process human language.",
-            "metadata": {"source": "nlp_notes.pdf"}
+            "id": "doc_005",
+            "content": "Natural language processing helps computers understand human language.",
+            "metadata": {"source": "nlp_notes.txt"}
         },
         {
-            "id": f"test_{uuid.uuid4().hex}",
-            "content": "Database management systems organize, store, and retrieve structured information.",
-            "metadata": {"source": "db_notes.pdf"}
+            "id": "doc_006",
+            "content": "Python is commonly used for automation and software development.",
+            "metadata": {"source": "python_notes.txt"}
+        },
+        {
+            "id": "doc_007",
+            "content": "Relational databases organize information using tables and relationships.",
+            "metadata": {"source": "db_notes.txt"}
+        },
+        {
+            "id": "doc_008",
+            "content": "Reinforcement learning trains agents through rewards and penalties.",
+            "metadata": {"source": "rl_notes.txt"}
         }
     ]
 
-    query = "What is machine learning and how do computers learn from data?"
 
-    # --------------------------------
-    # 3. Generate embeddings
-    # --------------------------------
+def main():
 
-    print("\n1. Generating embeddings...")
+    print("\n========== RETRIEVAL PIPELINE TEST ==========\n")
 
-    embeddings = embedder.generate_embeddings(
-        [doc["content"] for doc in documents]
-    )
+    temp_dir = tempfile.TemporaryDirectory()
+    vector_store = None
 
-    assert len(embeddings) == len(documents)
+    try:
+        # ------------------------------------------------
+        # 1. INITIALIZATION
+        # ------------------------------------------------
 
-    print("Embeddings generated:", len(embeddings))
+        print("1. Initializing components...")
 
-    # --------------------------------
-    # 4. Add documents to vector store
-    # --------------------------------
+        embedder = Embedder()
+        embedder.load_model()
 
-    print("\n2. Adding documents to vector store...")
-    print("Documents in vector store before insertion:",
-      vector_store.count())
-    
-    result = vector_store.add_documents(documents, embeddings)
+        vector_store = VectorStore(
+            persist_dir=str(Path(temp_dir.name) / "chroma_db")
+        )
+        vector_store.initialize()
 
-    print("Documents in vector store after insertion:",
-      vector_store.count())
-    
-    print("Vector store result:", result)
-    print("Total documents in vector store:", vector_store.count())
+        hybrid = HybridSearch(
+            vector_store=vector_store,
+            embedder=embedder,
+            rrf_k=60,
+            top_k=6,
+            dense_k=8,
+            sparse_k=8
+        )
 
-    # --------------------------------
-    # 5. Build BM25 index
-    # --------------------------------
+        reranker = Reranker(top_k=5)
 
-    print("\n3. Building BM25 index...")
+        mmr = MMR(
+            embedder=embedder,
+            lambda_param=0.7,
+            top_k=3
+        )
 
-    hybrid_search.build_bm25_index(documents)
+        print("Initialization successful.")
 
-    print("BM25 index built successfully")
+        # ------------------------------------------------
+        # 2. DATA AND EMBEDDINGS
+        # ------------------------------------------------
 
-    # --------------------------------
-    # 6. Dense retrieval
-    # --------------------------------
+        print("\n2. Preparing documents...")
 
-    print("\n4. Testing dense retrieval...")
+        documents = create_documents()
 
-    dense_results = hybrid_search.dense_search(query)
+        ids = [doc["id"] for doc in documents]
 
-    print("Dense results:", len(dense_results))
-    print("Raw dense results:", dense_results)
+        assert len(ids) == len(set(ids)), "Duplicate document IDs found."
+        assert len(documents) == 8
 
-    for doc in dense_results:
-        print("ID:", doc["id"])
-        print("Content:", doc["content"][:100])
+        texts = [doc["content"] for doc in documents]
+        embeddings = embedder.generate_embeddings(texts)
 
-    assert len(dense_results) > 0
+        assert len(embeddings) == len(documents)
 
-    # --------------------------------
-    # 7. Sparse retrieval
-    # --------------------------------
+        print("Document preparation successful.")
 
-    print("\n5. Testing sparse retrieval...")
+        # ------------------------------------------------
+        # 3. VECTOR STORE TESTS
+        # ------------------------------------------------
 
-    sparse_results = hybrid_search.sparse_search(query)
+        print("\n3. Testing vector store...")
 
-    print("Sparse results:", len(sparse_results))
+        result = vector_store.add_documents(documents, embeddings)
 
-    for doc in sparse_results:
-        print("ID:", doc["id"])
-        print("Content:", doc["content"][:100])
+        assert result["upserted_count"] == len(documents)
+        assert result["total_documents"] == len(documents)
 
-    assert len(sparse_results) > 0
+        initial_count = vector_store.collection.count()
 
-    # --------------------------------
-    # 8. Reciprocal Rank Fusion
-    # --------------------------------
+        # Reinsert identical documents with identical IDs.
+        duplicate_result = vector_store.add_documents(
+            documents, embeddings
+        )
 
-    print("\n6. Testing Reciprocal Rank Fusion...")
+        assert duplicate_result["total_documents"] == initial_count
+        assert vector_store.collection.count() == initial_count
 
-    hybrid_results = hybrid_search.rrf(query)
+        print("Repeated upsert does not increase collection count.")
 
-    print("RRF results:", len(hybrid_results))
+        # Empty input.
+        empty_result = vector_store.add_documents([], [])
 
-    for doc in hybrid_results:
-        print("ID:", doc["id"])
-        print("RRF Score:", doc["rrf_score"])
+        assert empty_result["total_documents"] == initial_count
 
-    assert len(hybrid_results) > 0
+        # Mismatched input lengths.
+        expect_exception(
+            ValueError,
+            vector_store.add_documents,
+            documents,
+            embeddings[:2]
+        )
 
-    hybrid_ids = [doc["id"] for doc in hybrid_results]
+        print("Vector store edge cases passed.")
 
-    assert len(hybrid_ids) == len(set(hybrid_ids))
-    assert all("rrf_score" in doc for doc in hybrid_results)
+        # ------------------------------------------------
+        # 4. DENSE RETRIEVAL
+        # ------------------------------------------------
 
-        # --------------------------------
-    # 9. Cross-Encoder reranking
-    # --------------------------------
+        print("\n4. Testing dense retrieval...")
 
-    print("\n7. Testing Cross-Encoder reranking...")
+        query = "How does supervised machine learning work?"
 
-    reranker_results = reranker.rerank(query, hybrid_results)
+        dense_results = hybrid.dense_search(query)
 
-    print("\nCross-Encoder Results:")
-    for i, doc in enumerate(reranker_results, 1):
-        print(f"\nRank: {i}")
-        print(f"ID: {doc['id']}")
-        print(f"Content: {doc['content'][:200]}...")
-        print(f"RRF Score: {doc['rrf_score']:.4f}")
-        print(f"Rerank Score: {doc['rerank_score']:.4f}")
+        assert len(dense_results) > 0
+        assert len(dense_results) <= hybrid.dense_k
 
-    # --------------------------------
-    # 10. MMR selection
-    # --------------------------------
+        dense_ids = [doc["id"] for doc in dense_results]
 
-    print("\n8. Testing MMR selection...")
+        assert len(dense_ids) == len(set(dense_ids))
 
-    final_results = mmr.select_documents(query, reranker_results)
+        for doc in dense_results:
+            assert "content" in doc
+            assert "metadata" in doc
+            assert "relevance" in doc
 
-    print("\n========== FINAL RETRIEVED DOCUMENTS ==========")
+        expect_exception(
+            ValueError,
+            hybrid.dense_search,
+            ""
+        )
 
-    for i, doc in enumerate(final_results, 1):
-        print(f"\nFinal Rank: {i}")
-        print(f"ID: {doc['id']}")
-        print(f"Content: {doc['content'][:200]}...")
-        print(f"RRF Score: {doc['rrf_score']:.4f}")
-        print(f"Cross-Encoder Score: {doc['rerank_score']:.4f}")
+        print(f"Dense retrieval returned {len(dense_results)} documents.")
 
-    # --------------------------------
-    # 11. Final assertions
-    # --------------------------------
+        # ------------------------------------------------
+        # 5. SPARSE RETRIEVAL
+        # ------------------------------------------------
 
-    assert len(final_results) > 0
-    assert len(final_results) <= mmr.top_k
+        print("\n5. Testing sparse retrieval...")
 
-    final_ids = [doc["id"] for doc in final_results]
+        hybrid.build_bm25_index(documents)
 
-    assert len(final_ids) == len(set(final_ids))
+        sparse_results = hybrid.sparse_search(
+            "supervised learning labeled datasets"
+        )
 
-    assert all(
-        "id" in doc
-        and "content" in doc
-        and "metadata" in doc
-        and "rrf_score" in doc
-        and "rerank_score" in doc
-        for doc in final_results
-    )
+        assert len(sparse_results) > 0
+        assert len(sparse_results) <= hybrid.sparse_k
 
-    print("\n========== RETRIEVAL PIPELINE PASSED ==========")
+        sparse_ids = [doc["id"] for doc in sparse_results]
+
+        assert len(sparse_ids) == len(set(sparse_ids))
+
+        # Query with words absent from the corpus.
+        no_match_results = hybrid.sparse_search(
+            "quantum cryptography blockchain"
+        )
+
+        assert no_match_results == []
+
+        expect_exception(
+            ValueError,
+            hybrid.sparse_search,
+            ""
+        )
+
+        expect_exception(
+            ValueError,
+            hybrid.build_bm25_index,
+            []
+        )
+
+        print("Sparse retrieval edge cases passed.")
+
+        # ------------------------------------------------
+        # 6. RECIPROCAL RANK FUSION
+        # ------------------------------------------------
+
+        print("\n6. Testing Reciprocal Rank Fusion...")
+
+        fused_results = hybrid.rrf(query)
+
+        assert len(fused_results) > 0
+        assert len(fused_results) <= hybrid.top_k
+
+        fused_ids = [doc["id"] for doc in fused_results]
+
+        # Same document must not appear twice after fusion.
+        assert len(fused_ids) == len(set(fused_ids))
+
+        for doc in fused_results:
+            assert "rrf_score" in doc
+            assert isinstance(doc["rrf_score"], float)
+            assert doc["rrf_score"] > 0
+
+        assert fused_results == sorted(
+            fused_results,
+            key=lambda doc: doc["rrf_score"],
+            reverse=True
+        )
+
+        expect_exception(
+            ValueError,
+            hybrid.rrf,
+            ""
+        )
+
+        print(f"RRF returned {len(fused_results)} unique documents.")
+
+        # ------------------------------------------------
+        # 7. CROSS-ENCODER RERANKING
+        # ------------------------------------------------
+
+        print("\n7. Testing Cross-Encoder reranking...")
+
+        reranked_results = reranker.rerank(
+            query,
+            fused_results
+        )
+
+        assert len(reranked_results) > 0
+        assert len(reranked_results) <= reranker.top_k
+
+        reranked_ids = [doc["id"] for doc in reranked_results]
+
+        assert len(reranked_ids) == len(set(reranked_ids))
+
+        for doc in reranked_results:
+            assert "rerank_score" in doc
+            assert isinstance(doc["rerank_score"], float)
+
+        assert reranked_results == sorted(
+            reranked_results,
+            key=lambda doc: doc["rerank_score"],
+            reverse=True
+        )
+
+        # Empty documents.
+        assert reranker.rerank(query, []) == []
+
+        expect_exception(
+            ValueError,
+            reranker.rerank,
+            "",
+            fused_results
+        )
+
+        expect_exception(
+            ValueError,
+            reranker.rerank,
+            query,
+            "invalid documents"
+        )
+
+        print("Cross-Encoder edge cases passed.")
+
+        # ------------------------------------------------
+        # 8. MAXIMUM MARGINAL RELEVANCE
+        # ------------------------------------------------
+
+        print("\n8. Testing MMR selection...")
+
+        final_results = mmr.select_documents(
+            query,
+            reranked_results
+        )
+
+        assert len(final_results) > 0
+        assert len(final_results) <= mmr.top_k
+
+        final_ids = [doc["id"] for doc in final_results]
+
+        assert len(final_ids) == len(set(final_ids))
+
+        # MMR should preserve previous ranking information.
+        for doc in final_results:
+            assert "content" in doc
+            assert "rerank_score" in doc
+            assert "rrf_score" in doc
+
+        # Empty input.
+        assert mmr.select_documents(query, []) == []
+
+        expect_exception(
+            ValueError,
+            mmr.select_documents,
+            "",
+            reranked_results
+        )
+
+        expect_exception(
+            ValueError,
+            mmr.select_documents,
+            query,
+            "invalid documents"
+        )
+
+        # Similarity with zero vectors should not crash.
+        import numpy as np
+
+        zero_similarity = mmr.calculate_similarity(
+            np.zeros(384),
+            np.ones(384)
+        )
+
+        assert zero_similarity == 0.0
+
+        print("MMR edge cases passed.")
+
+        # ------------------------------------------------
+        # 9. FINAL PIPELINE VALIDATION
+        # ------------------------------------------------
+
+        print("\n9. Final pipeline validation...")
+
+        assert len(final_results) == min(
+            mmr.top_k,
+            len(reranked_results)
+        )
+
+        print("\n========== FINAL RESULTS ==========\n")
+
+        for rank, doc in enumerate(final_results, 1):
+            print(f"Rank: {rank}")
+            print(f"ID: {doc['id']}")
+            print(f"Content: {doc['content']}")
+            print(f"RRF Score: {doc['rrf_score']:.4f}")
+            print(f"Rerank Score: {doc['rerank_score']:.4f}")
+            print("-" * 50)
+
+        print("\n========== ALL RETRIEVAL TESTS PASSED ==========")
+
+    finally:
+        if vector_store is not None:
+            vector_store.close()
+
+        temp_dir.cleanup()
+
+
 if __name__ == "__main__":
-    test_retrieval_pipeline()
+    main()

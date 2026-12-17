@@ -11,6 +11,8 @@ class Embedder:
 
     def load_model(self):
         """Load the embedding model."""
+        if self.model is not None:
+            return
         try:
             print(f"Loading embedding model: {self.model_name}")
 
