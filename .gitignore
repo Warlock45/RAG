@@ -33,3 +33,6 @@ Thumbs.db
 
 # Local test document
 Lecture21.pdf
+
+# Runtime data
+data/
